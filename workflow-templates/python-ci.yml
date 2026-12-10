@@ -2,27 +2,47 @@ name: Python CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   quality:
-    runs-on: ubuntu-latest
+    runs-on:
+      group: jd-pr
+      labels: jd-pr-isolated
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          enable-cache: true
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
+        with:
+          enable-cache: false
       - run: uv python install 3.13
-      - run: uv sync --all-groups
+      - run: uv sync --locked --all-groups
       - run: uv run ruff format --check .
       - run: uv run ruff check .
       - run: uv run mypy .
       - run: uv run pytest
 
   container:
-    runs-on: ubuntu-latest
+    # Requires an explicit reviewed main-workflow entry in the trusted
+    # runner group before use. Never run PR code on the persistent builder.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: quality
+    runs-on: jd-builder
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
       - run: |
           if [ -f Containerfile ]; then
             podman build -f Containerfile -t repository:ci .
